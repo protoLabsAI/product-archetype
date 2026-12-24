@@ -14,12 +14,9 @@ on:
   schedule:
     - cron: "17 6 * * 1" # weekly, Monday 06:17 UTC — surface a rotted/outdated pin set
 
+# `validate` only needs to read. The jobs that write ask for what they need.
 permissions:
-  contents: write
-  pull-requests: write
-  issues: write # labeling the pin-bump PR (`gh pr edit --add-label`) rides the issues API
-  statuses: write # show the bump branch's result on its PR
-  actions: write # start the check on the bump branch, and `gh run list` to see that it did
+  contents: read
 
 jobs:
   validate:
@@ -38,6 +35,8 @@ jobs:
   report:
     needs: validate
     if: always() && github.event_name == 'workflow_dispatch' && github.ref_name == 'bump-pins'
+    permissions:
+      statuses: write
     runs-on: ubuntu-latest
     steps:
       - env:
@@ -57,6 +56,11 @@ jobs:
   bump:
     # Not on the bump branch: the run this job starts there must not bump again.
     if: (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && github.ref_name != 'bump-pins'
+    permissions:
+      contents: write
+      pull-requests: write
+      issues: write # labeling the PR rides the issues API
+      actions: write # start the check on the bump branch, and `gh run list` to see that it did
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
