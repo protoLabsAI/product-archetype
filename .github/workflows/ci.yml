@@ -18,7 +18,7 @@ permissions:
   contents: write
   pull-requests: write
   issues: write # labeling the pin-bump PR (`gh pr edit --add-label`) rides the issues API
-  actions: read # `gh run list`, to detect the approval-required stall below
+  actions: write # start the check on the bump branch, and `gh run list` to see that it did
 
 jobs:
   validate:
@@ -40,7 +40,8 @@ jobs:
   # manifest-structure-only contract (deliberate, see the file header comment) — only
   # the `bump` job's PR-lifecycle bug is shared with the other archetype repos.
   bump:
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    # Not on the bump branch: the run this job starts there must not bump again.
+    if: (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && github.ref_name != 'bump-pins'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -55,7 +56,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: bash "$GITHUB_WORKSPACE/scripts/bump_pins_pr.sh" open-or-update
-      - name: Flag the approval-required verify run
+      - name: Start the checks on the bump branch
         if: steps.check.outputs.changed == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
