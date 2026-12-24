@@ -18,7 +18,8 @@ permissions:
   contents: write
   pull-requests: write
   issues: write # labeling the pin-bump PR (`gh pr edit --add-label`) rides the issues API
-  actions: read # `gh run list`, to detect the approval-required stall below
+  statuses: write # show the bump branch's result on its PR
+  actions: write # start the check on the bump branch, and `gh run list` to see that it did
 
 jobs:
   validate:
@@ -32,20 +33,36 @@ jobs:
       - name: Validate manifest + pins
         run: python3 scripts/validate_bundle.py protoagent.bundle.yaml
 
-  # ONE candidate at a time (#2645), and the GITHUB_TOKEN approval-required stall made
-  # visible instead of silent — same contract as the other 3 archetype repos and the protoAgent
-  # template, see README.md "Pin-bump PR lifecycle". Logic lives in
-  # scripts/bump_pins_pr.sh (#2669) — a real, unit-tested script rather than inline
+  # GitHub doesn't list a workflow_dispatch run among a PR's checks, so the result of the
+  # check run `bump` starts is posted as a commit status, which it does list.
+  report:
+    needs: validate
+    if: always() && github.event_name == 'workflow_dispatch' && github.ref_name == 'bump-pins'
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          STATE: ${{ needs.validate.result == 'success' && 'success' || 'failure' }}
+        run: >
+          gh api "repos/$GITHUB_REPOSITORY/statuses/$GITHUB_SHA"
+          -f state="$STATE" -f context=validate -f description="Bundle verification: $STATE"
+          -f target_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+
+  # ONE update PR at a time (#2645), and this job starts its checks itself, because GitHub
+  # doesn't for a PR opened with GITHUB_TOKEN. See README.md "Pin-bump PR lifecycle". Logic
+  # lives in scripts/bump_pins_pr.sh (#2669), a real, unit-tested script rather than inline
   # YAML bash. This job's OWN `validate` step above stays the lighter
   # manifest-structure-only contract (deliberate, see the file header comment) — only
   # the `bump` job's PR-lifecycle bug is shared with the other archetype repos.
   bump:
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    # Not on the bump branch: the run this job starts there must not bump again.
+    if: (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && github.ref_name != 'bump-pins'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - name: Check tag-pinned members for newer releases
         id: check
+        shell: bash # adds pipefail, so a crashed checker fails instead of reading as "no updates"
         run: |
           python3 scripts/check_bundle_updates.py protoagent.bundle.yaml | tee "${BUMP_PINS_SCRATCH_DIR:-/tmp}/bumps.txt"
           echo "changed=$(git diff --quiet && echo false || echo true)" >> "$GITHUB_OUTPUT"
@@ -55,7 +72,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: bash "$GITHUB_WORKSPACE/scripts/bump_pins_pr.sh" open-or-update
-      - name: Flag the approval-required verify run
+      - name: Start the checks on the bump branch
         if: steps.check.outputs.changed == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
